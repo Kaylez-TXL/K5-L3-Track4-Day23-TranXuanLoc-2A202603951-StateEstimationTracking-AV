@@ -37,8 +37,17 @@ def kf_predict(x, P, dt, sigma_a):
         ``(x_pred, P_pred)`` (mảng mới, không sửa đầu vào).
     """
     # >>> TODO 1
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 1")
+    n = len(x) // 2
+    axes = np.arange(n)
+    transition = np.eye(2 * n)
+    transition[axes, n + axes] = dt
+
+    # Each column maps one independent acceleration to position and velocity.
+    acceleration = np.zeros((2 * n, n))
+    acceleration[axes, axes] = 0.5 * dt**2
+    acceleration[n + axes, axes] = dt
+    noise = acceleration * np.asarray(sigma_a)
+    return transition @ x, transition @ P @ transition.T + noise @ noise.T
     # <<< TODO 1
 
 
@@ -54,8 +63,17 @@ def kf_update(x, P, z, R, H=H_POS):
         ``(x_new, P_new, nis)``.
     """
     # >>> TODO 2
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 2")
+    innovation = z - H @ x
+    cross_covariance = P @ H.T
+    innovation_covariance = H @ cross_covariance + R
+
+    # Solve for the gain and normalized innovation together.
+    rhs = np.column_stack((cross_covariance.T, innovation))
+    solved = np.linalg.solve(innovation_covariance, rhs)
+    gain = solved[:, :-1].T
+    residual_transform = np.eye(len(x)) - gain @ H
+    covariance = residual_transform @ P @ residual_transform.T + gain @ R @ gain.T
+    return x + gain @ innovation, (covariance + covariance.T) * 0.5, float(innovation @ solved[:, -1])
     # <<< TODO 2
 
 
@@ -75,8 +93,12 @@ def mahalanobis_cost(xs, Ps, zs, Rs, gate=9.21, H=H_POS):
         (T, D) cost.
     """
     # >>> TODO 3
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 3")
+    innovation = zs[None, :, :] - (xs @ H.T)[:, None, :]
+    projected = H @ Ps @ H.T
+    covariance = projected[:, None, :, :] + Rs[None, :, :, :]
+    normalized = np.linalg.solve(covariance, innovation[..., None])[..., 0]
+    distance = np.sum(innovation * normalized, axis=-1)
+    return np.where(distance <= gate, distance, INF_COST)
     # <<< TODO 3
 
 
@@ -97,8 +119,34 @@ def associate(cost, method="hungarian", max_cost=INF_COST / 2):
     """
     from day23_common.assign import linear_sum_assignment
     # >>> TODO 4
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 4")
+    n_rows, n_cols = cost.shape
+    if not cost.size:
+        return [], list(range(n_rows)), list(range(n_cols))
+
+    valid = np.isfinite(cost) & (cost < INF_COST) & (cost <= max_cost)
+    matches = []
+    used_rows, used_cols = set(), set()
+    if method == "hungarian":
+        # A blocked pair must cost more than any possible change in valid pairs.
+        bound = np.max(np.abs(cost), where=valid, initial=0.0)
+        blocked = max(INF_COST, (2 * min(n_rows, n_cols) + 1) * bound)
+        rows, cols = linear_sum_assignment(np.where(valid, cost, blocked))
+        matches = [(i, j) for i, j in zip(rows.tolist(), cols.tolist()) if valid[i, j]]
+        used_rows = {i for i, _ in matches}
+        used_cols = {j for _, j in matches}
+    elif method == "greedy":
+        rows, cols = np.nonzero(valid)
+        for k in np.argsort(cost[rows, cols], kind="stable"):
+            i, j = int(rows[k]), int(cols[k])
+            if i not in used_rows and j not in used_cols:
+                matches.append((i, j))
+                used_rows.add(i)
+                used_cols.add(j)
+        matches.sort()
+    else:
+        raise ValueError(f"Unknown association method: {method}")
+
+    return matches, [i for i in range(n_rows) if i not in used_rows], [j for j in range(n_cols) if j not in used_cols]
     # <<< TODO 4
 
 
@@ -113,8 +161,18 @@ def lifecycle_step(track, matched, n_init=3, max_age=10):
       "confirmed" bị xoá khi ``time_since_update > max_age``.
     """
     # >>> TODO 5
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 5")
+    if track["state"] == "deleted":
+        return track
+    if matched:
+        track["hits"] += 1
+        track["time_since_update"] = 0
+        if track["state"] == "tentative" and track["hits"] >= n_init:
+            track["state"] = "confirmed"
+    else:
+        track["time_since_update"] += 1
+        if track["state"] == "tentative" or track["time_since_update"] > max_age:
+            track["state"] = "deleted"
+    return track
     # <<< TODO 5
 
 
@@ -135,8 +193,23 @@ def two_stage_associate(cost_fn, track_idx, det_scores, high=0.5, low=0.1, metho
         ``(matches, unmatched_tracks, unmatched_high_dets)`` theo chỉ số gốc.
     """
     # >>> TODO 6
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 6")
+    high_dets = np.flatnonzero(det_scores >= high).tolist()
+    low_dets = np.flatnonzero((det_scores >= low) & (det_scores < high)).tolist()
+    if not track_idx:
+        return [], [], high_dets
+
+    first_matches, track_left, high_left = associate(
+        cost_fn(track_idx, high_dets), method, gate_1
+    ) if high_dets else ([], list(range(len(track_idx))), [])
+    remaining_tracks = [track_idx[i] for i in track_left]
+    matches = [(track_idx[i], high_dets[j]) for i, j in first_matches]
+
+    if remaining_tracks and low_dets:
+        second_matches, track_left, _ = associate(cost_fn(remaining_tracks, low_dets), method, gate_2)
+        matches.extend((remaining_tracks[i], low_dets[j]) for i, j in second_matches)
+        remaining_tracks = [remaining_tracks[i] for i in track_left]
+
+    return matches, remaining_tracks, [high_dets[j] for j in high_left]
     # <<< TODO 6
 
 
@@ -161,8 +234,19 @@ def nis_check(nis, dof=2):
         còn lại ``"consistent"``. Mảng rỗng: ``mean`` = nan, ``verdict`` = ``"no data"``.
     """
     # >>> TODO 7
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 7")
+    samples = np.asarray(nis)
+    if not samples.size:
+        return {"mean": float("nan"), "frac_in_95": float("nan"), "verdict": "no data"}
+
+    lower, upper = CHI2_95[dof]
+    mean = float(samples.mean())
+    fraction = float(np.mean((samples >= lower) & (samples <= upper)))
+    verdict = "consistent"
+    if mean > 1.2 * dof:
+        verdict = "overconfident"
+    elif mean < 0.8 * dof:
+        verdict = "underconfident"
+    return {"mean": mean, "frac_in_95": fraction, "verdict": verdict}
     # <<< TODO 7
 
 
@@ -183,6 +267,11 @@ def oru_reupdate(x_last, P_last, z_last, z_new, gap, dt, sigma_a, R, H=H_POS):
         ``(x, P)`` sau bước cuối.
     """
     # >>> BONUS
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("BONUS (không bắt buộc)")
+    x, P = x_last.copy(), P_last.copy()
+    displacement = z_new - z_last
+    for step in range(1, gap + 1):
+        observation = z_new if step == gap else z_last + displacement * (step / gap)
+        x, P = kf_predict(x, P, dt, sigma_a)
+        x, P, _ = kf_update(x, P, observation, R, H)
+    return x, P
     # <<< BONUS

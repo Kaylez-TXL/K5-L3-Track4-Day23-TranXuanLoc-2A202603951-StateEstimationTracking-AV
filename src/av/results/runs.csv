@@ -1,0 +1,12 @@
+time,command,solution_sha,outcome
+2026-12-09T14:30:07+07:00,predict A,dbce57eee71f,ok
+2026-12-09T14:30:08+07:00,predict B,dbce57eee71f,ok
+2026-12-09T14:30:10+07:00,predict C,dbce57eee71f,ok
+2026-12-09T14:30:11+07:00,predict D,dbce57eee71f,ok
+2026-12-09T14:30:34+07:00,A,dbce57eee71f,ok; lần 1; chọn σa 8 · σR×3
+2026-12-09T14:31:10+07:00,B,dbce57eee71f,ok; lần 1; chọn + ByteTrack 2 tầng
+2026-12-09T14:31:33+07:00,C,dbce57eee71f,ok; lần 1; chọn n_init 1 · max_age 10
+2026-12-09T14:31:53+07:00,D,dbce57eee71f,ok; tuning; oru
+2026-12-09T14:32:56+07:00,D --final,dbce57eee71f,ok; oru
+2026-12-09T14:33:03+07:00,diagnose tuning,dbce57eee71f,ok; cấu hình D oru
+2026-12-09T14:33:09+07:00,view tuning3,dbce57eee71f,ok
